@@ -1,0 +1,9 @@
+# Apps dura-bunny watches, one per line: <process name> <busy|running>
+#   busy     counts while it, or anything it started, is using CPU
+#   running  counts whenever it is running at all
+# Names are exact and case-sensitive: "claude" is the Claude Code CLI that
+# every Claude session runs, not the "Claude" desktop app.
+claude busy
+# caffeinate: Clanker runs hold their own caffeinate, so this keeps the Mac
+# awake for them. It also matches any caffeinate you run by hand.
+caffeinate running

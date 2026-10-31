@@ -1,0 +1,11 @@
+# Seconds between checks.
+INTERVAL=30
+# CPU, in hundredths of a second per check, that makes a busy app count as
+# working. Idle Claude sessions measured 6-18 per 30s, working ones 45+.
+# Run `dura-bunny check` to see your own numbers.
+BUSY_CS=30
+# Checks with nothing working before lid sleep comes back on (6 x 30s = 3 min),
+# so a pause while the model thinks doesn't let the Mac sleep mid-turn.
+GRACE_CHECKS=6
+# On battery below this percentage, lid sleep comes back on whatever is working.
+BATTERY_FLOOR=15
