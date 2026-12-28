@@ -145,55 +145,89 @@ struct PanelView: View {
 	}
 }
 
-/// Draws the hare for the menu bar: always the same gold head and dark body
-/// (the dark part turns light on a dark menu bar), faded when paused, with
-/// an orange dot when something needs attention. Drawn on demand so the dark
-/// part follows the menu bar's appearance.
+/// Draws our rabbit for the menu bar, the same shape as the app icon: front
+/// two thirds gold, back third outlined (dark on a light menu bar, light on a
+/// dark one), faded when paused, with an orange dot when something needs
+/// attention. Resources/make-icon.py draws the app icon from the same shape:
+/// change both together.
 enum MenuBarIcon {
-	/// Which way SF Symbols' hare faces. Flip this if the gold lands on the tail.
-	static let headOnRight = true
 	static let gold = NSColor(srgbRed: 0.85, green: 0.63, blue: 0.13, alpha: 1)
 
-	static func image(for state: IconState, pointSize: CGFloat = 15) -> NSImage {
-		let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
-		guard let symbol = NSImage(systemSymbolName: "hare.fill", accessibilityDescription: "Dura-bunny")?
-			.withSymbolConfiguration(config)
-		else { return NSImage() }
+	// The shape, in the app icon's coordinates (y down).
+	private static let bounds = NSRect(x: 232, y: 191, width: 589, height: 634)
+	private static let start: (CGFloat, CGFloat) = (295, 650)
+	/// Each curve: two control points, then where it ends.
+	private static let curves: [[CGFloat]] = [
+		[300, 560, 360, 480, 450, 465], // rump up to back
+		[520, 456, 560, 450, 585, 420], // back to nape
+		[560, 370, 470, 330, 415, 260], // ear, back edge
+		[385, 215, 400, 185, 440, 192], // ear tip
+		[520, 210, 610, 300, 652, 362], // ear, front edge
+		[720, 355, 790, 400, 815, 470], // forehead and nose
+		[835, 515, 800, 555, 735, 560], // chin
+		[715, 600, 720, 660, 712, 740], // chest down
+		[715, 765, 760, 765, 775, 785], // front paw
+		[785, 810, 760, 815, 730, 815],
+		[690, 815, 655, 815, 650, 790],
+		[645, 750, 645, 720, 628, 690], // behind front leg
+		[620, 740, 590, 780, 545, 790], // belly to back foot
+		[600, 790, 625, 795, 625, 808],
+		[622, 825, 590, 825, 540, 825],
+		[440, 825, 370, 815, 325, 752], // under the haunch
+		[290, 775, 232, 752, 232, 702], // tail
+		[232, 660, 262, 645, 295, 650],
+	]
 
-		let image = NSImage(size: symbol.size, flipped: false) { rect in
-			let alpha: CGFloat = state == .paused ? 0.35 : 1
-			let third = rect.width / 3
-			let (head, body) = MenuBarIcon.headOnRight
-				? rect.divided(atDistance: third, from: .maxXEdge)
-				: rect.divided(atDistance: third, from: .minXEdge)
-			// Body and head drawn separately, so a faded icon doesn't muddy the head.
-			for (part, color) in [(body, NSColor.labelColor), (head, MenuBarIcon.gold)] {
-				NSGraphicsContext.saveGraphicsState()
-				NSBezierPath(rect: part).addClip()
-				MenuBarIcon.tinted(symbol, color).draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
-				NSGraphicsContext.restoreGraphicsState()
+	static func image(for state: IconState, pointSize: CGFloat = 15) -> NSImage {
+		let height = pointSize * 1.2
+		let scale = height / bounds.height
+		let size = NSSize(width: bounds.width * scale, height: height)
+
+		let image = NSImage(size: size, flipped: true) { rect in
+			func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+				NSPoint(x: (x - bounds.minX) * scale, y: (y - bounds.minY) * scale)
 			}
+			let rabbit = NSBezierPath()
+			rabbit.move(to: point(start.0, start.1))
+			for c in curves {
+				rabbit.curve(to: point(c[4], c[5]), controlPoint1: point(c[0], c[1]), controlPoint2: point(c[2], c[3]))
+			}
+			rabbit.close()
+
+			let alpha: CGFloat = state == .paused ? 0.35 : 1
+			let (back, front) = rect.divided(atDistance: rect.width / 3, from: .minXEdge)
+
+			// Back third: an outline, drawn inside the shape.
+			NSGraphicsContext.saveGraphicsState()
+			rabbit.addClip()
+			NSBezierPath(rect: back).addClip()
+			NSColor.labelColor.withAlphaComponent(alpha).setStroke()
+			rabbit.lineWidth = height * 0.14
+			rabbit.stroke()
+			NSGraphicsContext.restoreGraphicsState()
+
+			// Front two thirds: gold, with the eye cut out.
+			NSGraphicsContext.saveGraphicsState()
+			NSBezierPath(rect: front).addClip()
+			gold.withAlphaComponent(alpha).setFill()
+			rabbit.fill()
+			NSGraphicsContext.current?.compositingOperation = .destinationOut
+			let eye = point(734, 448)
+			let radius = 26 * scale
+			NSColor.black.setFill()
+			NSBezierPath(ovalIn: NSRect(x: eye.x - radius, y: eye.y - radius, width: radius * 2, height: radius * 2)).fill()
+			NSGraphicsContext.restoreGraphicsState()
+
 			if state == .attention {
 				// A small orange dot in the top corner, like other menu bar apps.
-				let size = rect.height * 0.38
-				let dot = NSRect(x: rect.maxX - size, y: rect.maxY - size, width: size, height: size)
+				let dot = rect.height * 0.36
 				NSColor.systemOrange.setFill()
-				NSBezierPath(ovalIn: dot).fill()
+				NSBezierPath(ovalIn: NSRect(x: rect.maxX - dot, y: rect.minY, width: dot, height: dot)).fill()
 			}
 			return true
 		}
 		image.isTemplate = false
 		image.accessibilityDescription = state == .attention ? "Dura-bunny needs attention" : "Dura-bunny"
 		return image
-	}
-
-	/// The symbol filled with one colour.
-	private static func tinted(_ symbol: NSImage, _ color: NSColor) -> NSImage {
-		NSImage(size: symbol.size, flipped: false) { rect in
-			symbol.draw(in: rect)
-			color.set()
-			rect.fill(using: .sourceAtop)
-			return true
-		}
 	}
 }
