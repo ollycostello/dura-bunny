@@ -43,13 +43,9 @@ cp Resources/com.ollycostello.dura-bunny.helper.plist "$APP/Contents/Library/Lau
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" Resources/Info.plist >"$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
 
-# The app icon, in the sizes macOS wants.
-mkdir -p "$APP/Contents/Resources" build/obj/AppIcon.iconset
-for size in 16 32 128 256 512; do
-	sips -z $size $size Resources/AppIcon.png --out "build/obj/AppIcon.iconset/icon_${size}x${size}.png" >/dev/null
-	sips -z $((size * 2)) $((size * 2)) Resources/AppIcon.png --out "build/obj/AppIcon.iconset/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns build/obj/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+# The app icon (made by Resources/make-icon.py).
+mkdir -p "$APP/Contents/Resources"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 
 # Sign the helper first, then the app around it. No --deep.
 codesign --force --sign "$IDENTITY" --identifier com.ollycostello.dura-bunny.helper "$APP/Contents/MacOS/dura-bunny-helper"

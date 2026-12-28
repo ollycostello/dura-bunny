@@ -1,4 +1,5 @@
-# Draws Resources/AppIcon.png (python3 Resources/make-icon.py; needs Pillow).
+# Draws Resources/AppIcon.png and AppIcon.icns, which build.sh copies into the
+# app (python3 Resources/make-icon.py; needs Pillow).
 # The rabbit's shape is the same as MenuBarIcon in App/DuraBunnyApp.swift:
 # change both together.
 from PIL import Image, ImageDraw, ImageFilter, ImageChops
@@ -53,4 +54,6 @@ d.rounded_rectangle([v * S for v in (100, 100, 924, 924)], radius=185 * S, fill=
 img.paste(Image.new('RGBA', (N, N), gold), (0, 0), ImageChops.multiply(mask, front))
 img.paste(Image.new('RGBA', (N, N), gold), (0, 0), edge)  # gold outline all round, on black
 ImageDraw.Draw(img).ellipse([v * S for v in (718, 432, 750, 464)], fill=(0, 0, 0, 255))
-img.resize((1024, 1024), Image.LANCZOS).save('Resources/AppIcon.png')
+icon = img.resize((1024, 1024), Image.LANCZOS)
+icon.save('Resources/AppIcon.png')
+icon.save('Resources/AppIcon.icns')
