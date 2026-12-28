@@ -17,7 +17,7 @@ dura-bunny is becoming a menu bar app anyone can download from GitHub releases. 
 
 **`Dura-bunny.app`** (SwiftUI, menu bar only, no Dock icon)
 - Panel (opens from the menu bar icon): status headline and line underneath (wording table below), the responsive-hours switch with from/until times and "While charging", Pause, Settings…, Check for updates with the version, and Quit Dura-bunny. While a change hasn't reached the helper yet it shows a spinner and "Pausing…", "Resuming…" or "Saving…".
-- Icon: our own rabbit, the same in the menu bar and the app icon: front two thirds gold, back third outlined. Faded when paused, plus a small orange dot when something needs attention. No other colour states. The app icon is drawn by `Resources/make-icon.py`.
+- Icon: our own rabbit, the same in the menu bar and the app icon: front third gold, back two thirds outlined. Faded when paused, plus a small orange dot when something needs attention. No other colour states. The app icon is drawn by `Resources/make-icon.py`.
 - Settings window:
   - Available hours (on/off, from, until).
   - Watched apps (name, plus "while busy" or "while running").

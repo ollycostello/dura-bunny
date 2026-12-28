@@ -146,7 +146,7 @@ struct PanelView: View {
 }
 
 /// Draws our rabbit for the menu bar, the same shape as the app icon: front
-/// two thirds gold, back third outlined (dark on a light menu bar, light on a
+/// third gold, back two thirds outlined (dark on a light menu bar, light on a
 /// dark one), faded when paused, with an orange dot when something needs
 /// attention. Resources/make-icon.py draws the app icon from the same shape:
 /// change both together.
@@ -195,9 +195,9 @@ enum MenuBarIcon {
 			rabbit.close()
 
 			let alpha: CGFloat = state == .paused ? 0.35 : 1
-			let (back, front) = rect.divided(atDistance: rect.width / 3, from: .minXEdge)
+			let (back, front) = rect.divided(atDistance: rect.width * 2 / 3, from: .minXEdge)
 
-			// Back third: an outline, drawn inside the shape.
+			// Back two thirds: an outline, drawn inside the shape.
 			NSGraphicsContext.saveGraphicsState()
 			rabbit.addClip()
 			NSBezierPath(rect: back).addClip()
@@ -206,7 +206,7 @@ enum MenuBarIcon {
 			rabbit.stroke()
 			NSGraphicsContext.restoreGraphicsState()
 
-			// Front two thirds: gold, with the eye cut out.
+			// Front third: gold, with the eye cut out.
 			NSGraphicsContext.saveGraphicsState()
 			NSBezierPath(rect: front).addClip()
 			gold.withAlphaComponent(alpha).setFill()

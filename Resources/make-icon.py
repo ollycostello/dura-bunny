@@ -42,7 +42,7 @@ half = 2048
 small = mask.resize((half, half), Image.LANCZOS).point(lambda v: 255 if v > 127 else 0)
 edge = ImageChops.subtract(small, small.filter(ImageFilter.MinFilter(33))).resize((N, N), Image.LANCZOS)
 box = mask.getbbox()
-split = box[0] + (box[2] - box[0]) // 3  # front two thirds are gold
+split = box[2] - (box[2] - box[0]) // 3  # front third is gold
 print("bounds", [round(v / S) for v in box])
 front = Image.new('L', (N, N), 0)
 ImageDraw.Draw(front).rectangle([split, 0, N, N], fill=255)
