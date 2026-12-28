@@ -5,6 +5,11 @@
 # The daemon (`dura-bunny run`, started by launchd as root) checks every
 # INTERVAL seconds whether any app on the list is working, and flips
 # `pmset -a disablesleep` to match. It always puts sleep back on when it exits.
+#
+# Optional available hours (`dura-bunny hours 08:00-22:00`) also keep the Mac
+# awake while it's on mains power between those times, working or not, so
+# Remote Control sessions stay reachable from a phone. A daily scheduled wake
+# brings it back at the start of the hours.
 set -u
 
 LABEL=com.ollycostello.dura-bunny
@@ -21,12 +26,12 @@ need_root() { [ "$(id -u)" = 0 ] || [ "$DRY" = 1 ] || die "this needs sudo: sudo
 
 # Reads settings, falling back to defaults for anything missing.
 load_settings() {
-	INTERVAL=30 BUSY_CS=30 GRACE_CHECKS=6 BATTERY_FLOOR=15
+	INTERVAL=30 BUSY_CS=30 GRACE_CHECKS=6 BATTERY_FLOOR=15 AVAILABLE_FROM='' AVAILABLE_UNTIL=''
 	[ -f "$SETTINGS_FILE" ] || return 0
 	local key value
 	while IFS='=' read -r key value; do
 		case $key in
-			INTERVAL | BUSY_CS | GRACE_CHECKS | BATTERY_FLOOR)
+			INTERVAL | BUSY_CS | GRACE_CHECKS | BATTERY_FLOOR | AVAILABLE_FROM | AVAILABLE_UNTIL)
 				case $value in '' | *[!0-9]*) ;; *) eval "$key=$value" ;; esac ;;
 		esac
 	done < <(sed 's/#.*//; s/[[:space:]]//g' "$SETTINGS_FILE")
@@ -72,8 +77,76 @@ battery_percent() {
 	pmset -g batt | awk '/Now drawing from/ && !/Battery Power/ { exit } /%;/ { gsub(/[^0-9]/, "", $3); print $3; exit }'
 }
 
-set_sleep_disabled() {
-	if [ "$DRY" = 1 ]; then log "(dry run) pmset -a disablesleep $1"; else pmset -a disablesleep "$1" >/dev/null; fi
+run_pmset() {
+	if [ "$DRY" = 1 ]; then log "(dry run) pmset $*"; else pmset "$@" >/dev/null; fi
+}
+
+set_sleep_disabled() { run_pmset -a disablesleep "$1"; }
+
+# Turns a 4-digit HHMM time into minutes since midnight.
+to_minutes() { echo $((10#${1:0:2} * 60 + 10#${1:2:2})); }
+
+# Prints a 4-digit HHMM time as HH:MM.
+fmt_time() { echo "${1:0:2}:${1:2:2}"; }
+
+# Succeeds when a valid 4-digit 24-hour HHMM time is given.
+valid_time() {
+	case ${1:-} in [0-9][0-9][0-9][0-9]) ;; *) return 1 ;; esac
+	[ $((10#${1:0:2})) -lt 24 ] && [ $((10#${1:2:2})) -lt 60 ]
+}
+
+# Succeeds when available hours are set.
+hours_set() {
+	valid_time "$AVAILABLE_FROM" && valid_time "$AVAILABLE_UNTIL" && [ "$AVAILABLE_FROM" != "$AVAILABLE_UNTIL" ]
+}
+
+# Succeeds when the time now is inside the available hours. Hours that pass
+# midnight, like 22:00-02:00, work too. DURA_BUNNY_NOW (HHMM) overrides the
+# clock for testing.
+in_hours() {
+	hours_set || return 1
+	local now start finish
+	now=$(to_minutes "${DURA_BUNNY_NOW:-$(date +%H%M)}")
+	start=$(to_minutes "$AVAILABLE_FROM")
+	finish=$(to_minutes "$AVAILABLE_UNTIL")
+	if [ "$start" -lt "$finish" ]; then
+		[ "$now" -ge "$start" ] && [ "$now" -lt "$finish" ]
+	else
+		[ "$now" -ge "$start" ] || [ "$now" -lt "$finish" ]
+	fi
+}
+
+# Succeeds when the lid is shut and that would normally sleep the Mac, which
+# is the case unless an external display is connected.
+lid_shut_would_sleep() {
+	local io
+	io=$(ioreg -r -k AppleClamshellState -d 4 2>/dev/null)
+	echo "$io" | grep -q '"AppleClamshellState" = Yes' && echo "$io" | grep -q '"AppleClamshellCausesSleep" = Yes'
+}
+
+# Waits INTERVAL seconds by the wall clock, in 10-second steps. After the Mac
+# wakes from sleep the wall clock has jumped ahead, so the next check runs
+# within 10 seconds instead of up to INTERVAL later. That matters for the
+# scheduled morning wake: the Mac has to be told to stay awake before it
+# drifts back to sleep.
+wait_interval() {
+	local end=$(($(date +%s) + INTERVAL)) step
+	while [ "$(date +%s)" -lt "$end" ]; do
+		step=$((end - $(date +%s)))
+		[ "$step" -gt 10 ] && step=10
+		# Sleep in the background so a stop signal is handled at once.
+		sleep "$step" & wait $!
+	done
+}
+
+# Replaces KEY in the settings file with KEY=VALUE, or removes it when VALUE is
+# empty. Comment lines are left alone.
+set_setting() {
+	local key=$1 value=${2:-}
+	[ -f "$SETTINGS_FILE" ] || touch "$SETTINGS_FILE"
+	grep -v "^[[:space:]]*$key[[:space:]]*=" "$SETTINGS_FILE" >"$SETTINGS_FILE.tmp" || true
+	[ -z "$value" ] || echo "$key=$value" >>"$SETTINGS_FILE.tmp"
+	mv "$SETTINGS_FILE.tmp" "$SETTINGS_FILE"
 }
 
 cmd_run() {
@@ -82,11 +155,10 @@ cmd_run() {
 	load_settings
 	set_sleep_disabled 0
 	log "started, checking every ${INTERVAL}s"
-	local prev cur reasons state=0 idle=$GRACE_CHECKS want pct
+	local prev cur reasons state=0 idle=$GRACE_CHECKS want pct available hours_note
 	prev=$(sample)
 	while :; do
-		# Sleep in the background so a stop signal is handled at once.
-		sleep "$INTERVAL" & wait $!
+		wait_interval
 		load_settings
 		cur=$(sample)
 		reasons=$(working "$prev" "$cur")
@@ -95,18 +167,36 @@ cmd_run() {
 		want=0
 		[ "$idle" -lt "$GRACE_CHECKS" ] && want=1
 		pct=$(battery_percent)
+		# Available hours only count on mains power, so a laptop in a bag
+		# still sleeps once its work is done.
+		available=0
+		if [ -z "$pct" ] && in_hours; then available=1 want=1; fi
+		hours_note=''
+		hours_set && hours_note="available hours $(fmt_time "$AVAILABLE_FROM")-$(fmt_time "$AVAILABLE_UNTIL")"
 		if [ "$want" = 1 ] && [ -n "$pct" ] && [ "$pct" -lt "$BATTERY_FLOOR" ]; then
 			want=0 reasons="battery at ${pct}%, below the ${BATTERY_FLOOR}% floor"
 		fi
 		if [ "$want" != "$state" ]; then
 			set_sleep_disabled "$want"
-			if [ "$want" = 1 ]; then log "lid sleep off: $(echo "$reasons" | head -1)"; else log "lid sleep back on: ${reasons:-nothing working for $((GRACE_CHECKS * INTERVAL))s}"; fi
+			if [ "$want" = 1 ]; then
+				if [ -n "$reasons" ]; then log "lid sleep off: $(echo "$reasons" | head -1)"; else log "lid sleep off: in $hours_note on mains power"; fi
+			else
+				log "lid sleep back on: ${reasons:-nothing working for $((GRACE_CHECKS * INTERVAL))s${hours_note:+, outside $hours_note or on battery}}"
+				# The lid was shut while sleep was off, so there's no new lid
+				# event to send the Mac to sleep. Don't rely on idle sleep to
+				# catch it: send it now.
+				if lid_shut_would_sleep; then
+					log "lid is shut, sleeping now"
+					run_pmset sleepnow
+				fi
+			fi
 			state=$want
 		fi
 		{
 			echo "checked $(date '+%H:%M:%S')"
 			if [ "$state" = 1 ]; then echo "lid sleep: off (Mac stays awake with the lid shut)"; else echo "lid sleep: on (normal)"; fi
 			if [ -n "$reasons" ]; then echo "$reasons" | sed 's/^/working: /'; fi
+			if [ "$available" = 1 ]; then echo "available: in $hours_note on mains power"; elif [ -n "$hours_note" ]; then echo "available: no ($hours_note, mains power only)"; fi
 		} >"$STATE_FILE.tmp" && mv "$STATE_FILE.tmp" "$STATE_FILE"
 	done
 }
@@ -141,7 +231,53 @@ cmd_status() {
 	if [ -n "$pct" ]; then echo "battery: ${pct}% (floor ${BATTERY_FLOOR}%)"; else echo "battery: on mains power"; fi
 	echo "apps:"
 	read_apps | sed 's/^/  /'
+	if hours_set; then
+		echo "available hours: $(fmt_time "$AVAILABLE_FROM")-$(fmt_time "$AVAILABLE_UNTIL") on mains power"
+	else
+		echo "available hours: none"
+	fi
 	echo "settings: INTERVAL=$INTERVAL BUSY_CS=$BUSY_CS GRACE_CHECKS=$GRACE_CHECKS BATTERY_FLOOR=$BATTERY_FLOOR"
+}
+
+# Sets, clears or shows the available hours, and the daily wake that goes
+# with them.
+cmd_hours() {
+	load_settings
+	case ${1:-} in
+		'')
+			if hours_set; then
+				echo "Available $(fmt_time "$AVAILABLE_FROM")-$(fmt_time "$AVAILABLE_UNTIL") on mains power."
+			else
+				echo "No available hours set. Set them with: sudo dura-bunny hours 08:00-22:00"
+			fi
+			pmset -g sched 2>/dev/null
+			;;
+		off)
+			need_root hours off
+			set_setting AVAILABLE_FROM
+			set_setting AVAILABLE_UNTIL
+			run_pmset repeat cancel
+			echo "Available hours cleared, and the daily wake cancelled."
+			;;
+		*-*)
+			need_root hours "$1"
+			local start finish wake
+			start=$(echo "${1%%-*}" | tr -d ':')
+			finish=$(echo "${1#*-}" | tr -d ':')
+			valid_time "$start" && valid_time "$finish" || die "use 24-hour times, like: sudo dura-bunny hours 08:00-22:00"
+			[ "$start" != "$finish" ] || die "the start and end times must differ"
+			set_setting AVAILABLE_FROM "$start"
+			set_setting AVAILABLE_UNTIL "$finish"
+			# Wake a minute after the start, so a wake that fires a few
+			# seconds early still lands inside the hours.
+			wake=$((($(to_minutes "$start") + 1) % 1440))
+			wake=$(printf '%02d:%02d:00' $((wake / 60)) $((wake % 60)))
+			run_pmset repeat wakeorpoweron MTWRFSU "$wake"
+			echo "Available $(fmt_time "$start")-$(fmt_time "$finish") on mains power, with a daily wake at ${wake%:00}."
+			echo "That wake replaces any repeating wake or power-on schedule you had set with pmset."
+			;;
+		*) die "usage: dura-bunny hours [HH:MM-HH:MM | off]" ;;
+	esac
 }
 
 cmd_apps() {
@@ -203,6 +339,9 @@ dura-bunny keeps your Mac awake with the lid shut while listed apps are working.
   dura-bunny apps                      list the apps it watches
   sudo dura-bunny apps add <name> [busy|running]
   sudo dura-bunny apps remove <name>
+  dura-bunny hours                     show the available hours
+  sudo dura-bunny hours 08:00-22:00    stay awake on mains power between these times
+  sudo dura-bunny hours off            clear them
   sudo dura-bunny autostart on|off     start it when the Mac starts, or not
   sudo dura-bunny start|stop           start or stop it now
 
@@ -215,6 +354,7 @@ case ${1:-} in
 	check) shift; cmd_check "$@" ;;
 	status) cmd_status ;;
 	apps) shift; cmd_apps "$@" ;;
+	hours) shift; cmd_hours "$@" ;;
 	autostart) shift; cmd_autostart "$@" ;;
 	start) cmd_start ;;
 	stop) cmd_stop ;;

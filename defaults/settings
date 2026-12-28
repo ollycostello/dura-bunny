@@ -9,3 +9,9 @@ BUSY_CS=30
 GRACE_CHECKS=6
 # On battery below this percentage, lid sleep comes back on whatever is working.
 BATTERY_FLOOR=15
+# Available hours: on mains power between these times, keep the Mac awake even
+# when nothing is working, so Remote Control sessions stay reachable from your
+# phone. 4-digit 24-hour times. Set them with `sudo dura-bunny hours 08:00-22:00`
+# rather than here, so the daily morning wake gets scheduled too.
+# AVAILABLE_FROM=0800
+# AVAILABLE_UNTIL=2200

@@ -1,0 +1,11 @@
+# Private notes, such as signing details that name my Apple ID and team
+/docs/
+
+# Build output
+/build/
+/build.log
+
+# Spike build output and results
+/spike/build/
+/spike/build.log
+/spike/result.txt
