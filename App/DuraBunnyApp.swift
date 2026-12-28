@@ -146,12 +146,17 @@ struct PanelView: View {
 }
 
 /// Draws our rabbit for the menu bar, the same shape as the app icon: front
-/// third gold, back two thirds outlined (dark on a light menu bar, light on a
-/// dark one), faded when paused, with an orange dot when something needs
+/// third gold, with an outline all round (black on a light menu bar, gold on
+/// a dark one), faded when paused, with an orange dot when something needs
 /// attention. Resources/make-icon.py draws the app icon from the same shape:
 /// change both together.
 enum MenuBarIcon {
 	static let gold = NSColor(srgbRed: 0.85, green: 0.63, blue: 0.13, alpha: 1)
+
+	/// Black on a light menu bar, gold on a dark one.
+	private static let outline = NSColor(name: nil) { appearance in
+		appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? gold : .black
+	}
 
 	// The shape, in the app icon's coordinates (y down).
 	private static let bounds = NSRect(x: 232, y: 191, width: 589, height: 634)
@@ -195,22 +200,25 @@ enum MenuBarIcon {
 			rabbit.close()
 
 			let alpha: CGFloat = state == .paused ? 0.35 : 1
-			let (back, front) = rect.divided(atDistance: rect.width * 2 / 3, from: .minXEdge)
+			let (_, front) = rect.divided(atDistance: rect.width * 2 / 3, from: .minXEdge)
 
-			// Back two thirds: an outline, drawn inside the shape.
-			NSGraphicsContext.saveGraphicsState()
-			rabbit.addClip()
-			NSBezierPath(rect: back).addClip()
-			NSColor.labelColor.withAlphaComponent(alpha).setStroke()
-			rabbit.lineWidth = height * 0.14
-			rabbit.stroke()
-			NSGraphicsContext.restoreGraphicsState()
-
-			// Front third: gold, with the eye cut out.
+			// Front third: gold.
 			NSGraphicsContext.saveGraphicsState()
 			NSBezierPath(rect: front).addClip()
 			gold.withAlphaComponent(alpha).setFill()
 			rabbit.fill()
+			NSGraphicsContext.restoreGraphicsState()
+
+			// An outline round the whole rabbit, drawn inside the shape.
+			NSGraphicsContext.saveGraphicsState()
+			rabbit.addClip()
+			outline.withAlphaComponent(alpha).setStroke()
+			rabbit.lineWidth = height * 0.14
+			rabbit.stroke()
+			NSGraphicsContext.restoreGraphicsState()
+
+			// The eye, cut out of the gold.
+			NSGraphicsContext.saveGraphicsState()
 			NSGraphicsContext.current?.compositingOperation = .destinationOut
 			let eye = point(734, 448)
 			let radius = 26 * scale

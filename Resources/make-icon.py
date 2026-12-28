@@ -50,7 +50,7 @@ ImageDraw.Draw(front).rectangle([split, 0, N, N], fill=255)
 img = Image.new('RGBA', (N, N), (0, 0, 0, 0))
 d = ImageDraw.Draw(img)
 d.rounded_rectangle([v * S for v in (100, 100, 924, 924)], radius=185 * S, fill=(0, 0, 0, 255), outline=(70, 70, 74, 255), width=4 * S)
-img.paste(Image.new('RGBA', (N, N), (240, 240, 242, 255)), (0, 0), ImageChops.multiply(edge, ImageChops.invert(front)))
 img.paste(Image.new('RGBA', (N, N), gold), (0, 0), ImageChops.multiply(mask, front))
+img.paste(Image.new('RGBA', (N, N), gold), (0, 0), edge)  # gold outline all round, on black
 ImageDraw.Draw(img).ellipse([v * S for v in (718, 432, 750, 464)], fill=(0, 0, 0, 255))
 img.resize((1024, 1024), Image.LANCZOS).save('Resources/AppIcon.png')
