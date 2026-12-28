@@ -15,7 +15,7 @@ dura-bunny is becoming a menu bar app anyone can download from GitHub releases. 
 
 ## How it works
 
-**`dura-bunny.app`** (SwiftUI, menu bar only, no Dock icon)
+**`Dura-bunny.app`** (SwiftUI, menu bar only, no Dock icon)
 - Panel (opens from the menu bar icon): status headline and line underneath (wording table below), the responsive-hours switch with from/until times and "While charging", Pause, Settings…, Check for updates with the version, and Quit Dura-bunny. While a change hasn't reached the helper yet it shows a spinner and "Pausing…", "Resuming…" or "Saving…".
 - Icon: always the same hare with a gold head (front third) and dark body (light on a dark menu bar). Faded when paused, plus a small orange dot when something needs attention. No other colour states.
 - Settings window:
@@ -29,7 +29,7 @@ dura-bunny is becoming a menu bar app anyone can download from GitHub releases. 
   - If macOS is running a translocated copy (the app wasn't moved to Applications), the app says so instead of trying.
 - **Updates:**
   1. Every 6 hours, or when you click Check for Updates, it asks the GitHub API for the latest release.
-  2. If that release is newer and has a `dura-bunny.zip` asset, the menu offers "Update to x.y.z".
+  2. If that release is newer and has a `Dura-bunny.zip` asset, the menu offers "Update to x.y.z".
   3. Installing downloads the zip, unzips it, and checks the new copy's signature is valid and from the same team ID as the running copy.
   4. Once the app quits, it swaps the new copy in and relaunches it.
 
@@ -56,7 +56,7 @@ dura-bunny is becoming a menu bar app anyone can download from GitHub releases. 
 | State | Headline | Line underneath |
 |---|---|---|
 | In hours, charging, idle | Responsive until 22:00 | Your phone can reach your agents |
-| An agent working | Awake: claude is working | Sleeps 3 min after it finishes |
+| An agent working | Claude Code is working | Sleeps 3 min after it finishes (follows the setting) |
 | Outside hours, idle | Resting until 08:00 | Sleeps when idle, so your phone can't reach it |
 | In hours, on battery | Resting: on battery | Connect your charger to stay responsive until 22:00 |
 | Hours turned off, idle | Resting | Stays awake only while your agents work |
@@ -66,7 +66,7 @@ dura-bunny is becoming a menu bar app anyone can download from GitHub releases. 
 | Reconnecting after an update | Reconnecting… | Getting things running again |
 | Setup not finished | Setup needed | Finish setup so Dura-bunny can keep your Mac awake. |
 
-User-facing name is "Dura-bunny". Say "While charging" / "While on battery" (capital W at the start), never "mains" or "plugged in". Never say "helper" in the UI.
+User-facing name is "Dura-bunny". Say "While charging" / "While on battery" (capital W at the start), never "mains" or "plugged in". Never say "helper" in the UI. Never show raw process names like "caffeinate" or "claude" where a friendly name exists ("Keep-awake requests", "Claude Code").
 
 ## Repo layout
 
@@ -75,7 +75,7 @@ App/            SwiftUI menu bar app (AppModel, menu, settings)
 Helper/         main.swift, the root helper
 Shared/         Config, Status, paths, runCommand (compiled into both)
 Resources/      Info.plist (version filled in by build.sh), helper launchd plist
-build.sh        builds, signs and zips build/dura-bunny.zip (universal)
+build.sh        builds, signs and zips build/Dura-bunny.zip (universal)
 release.sh      bumps VERSION, builds, tags, pushes, creates the GitHub release
 VERSION         current version
 docs/           private notes, gitignored (docs/signing.md)
@@ -100,8 +100,8 @@ Result: the tidy install works with no paid account. A first install needs Open 
 ## Building
 
 ```bash
-bash build.sh                        # makes build/dura-bunny.app and build/dura-bunny.zip; log in build.log
-open build/dura-bunny.app            # run it from the build folder for a quick try
+bash build.sh                        # makes build/Dura-bunny.app and build/Dura-bunny.zip; log in build.log
+open build/Dura-bunny.app            # run it from the build folder for a quick try
 ```
 
 ## Releasing
@@ -113,17 +113,17 @@ One-time setup:
 Each release:
 
 ```bash
-./release.sh 0.2.0 "What changed"
+./release.sh 1.1.0 "What changed"
 ```
 
-This sets `VERSION`, commits, builds and signs, tags `v0.2.0`, pushes, and creates the GitHub release with `dura-bunny.zip`. Installed copies offer the update within 6 hours, or straight away from Check for Updates.
+This sets `VERSION`, commits, builds and signs, tags `v0.2.0`, pushes, and creates the GitHub release with `Dura-bunny.zip`. Installed copies offer the update within 6 hours, or straight away from Check for Updates.
 
 Releases are built on this Mac because the signing certificate is here. CI comes later (see "Later").
 
 ## First install (anyone, including me)
 
-1. Download `dura-bunny.zip` from the latest GitHub release and open it.
-2. Drag `dura-bunny.app` into Applications in Finder. It must be Finder, not the Terminal.
+1. Download `Dura-bunny.zip` from the latest GitHub release and open it.
+2. Drag `Dura-bunny.app` into Applications in Finder. It must be Finder, not the Terminal.
 3. Open it. When macOS blocks it, go to System Settings > Privacy & Security > Open Anyway, then confirm Open.
 4. The app registers its helper and opens Login Items. Turn on dura-bunny under Allow in the Background.
 5. The menu bar shows the hare. Set the available hours in Settings.
@@ -151,6 +151,13 @@ Releases are built on this Mac because the signing certificate is here. CI comes
   2. In v0.1.0, use Check for Updates, then Update.
   3. Check that the app relaunches as v0.1.1 without Open Anyway.
   4. Check that the helper log shows "helper binary changed, restarting", then "started 0.1.1", with no new Login Items approval.
+
+## V1 test with friends
+
+- [ ] Unproven: that the background daemon starts on someone else's Mac. Apple's SDK header says apps with daemons must be notarized; it only worked without on the Mac that signed it. Test with one friend before sending it wider. If it fails they see "Dura-bunny couldn't start".
+- [ ] Check an idle Antigravity doesn't count as working.
+- The name and gold/black look nod to Duracell. Fine among friends; rethink before sharing widely.
+- Quitting the app lets the Mac sleep (the daemon checks the app is open).
 
 ## Later
 

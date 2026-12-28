@@ -1,5 +1,5 @@
-// The settings window. Every change is saved straight away; the helper picks
-// it up within 10 seconds.
+// The settings window. Every change is saved straight away.
+import AppKit
 import SwiftUI
 
 struct SettingsView: View {
@@ -22,10 +22,15 @@ struct SettingsView: View {
 			Section {
 				ForEach($model.config.apps) { $app in
 					HStack {
-						TextField("Process name", text: $app.name)
+						if let name = WatchedApp.friendlyName(app.name) ?? app.label {
+							Text(name)
+							Spacer()
+						} else {
+							TextField("Name in Activity Monitor", text: $app.name)
+						}
 						Picker("", selection: $app.mode) {
-							Text("While busy").tag(WatchMode.busy)
-							Text("While running").tag(WatchMode.running)
+							Text("While working").tag(WatchMode.busy)
+							Text("While open").tag(WatchMode.running)
 						}
 						.labelsHidden()
 						.frame(width: 140)
@@ -35,26 +40,40 @@ struct SettingsView: View {
 							Image(systemName: "minus.circle")
 						}
 						.buttonStyle(.borderless)
+						.help("Remove")
 					}
 				}
-				Button("Add App") {
-					model.config.apps.append(WatchedApp(name: "", mode: .busy))
+				Menu("Add App") {
+					ForEach(openApps, id: \.name) { app in
+						Button(app.label ?? app.name) { model.config.apps.append(app) }
+					}
+					Divider()
+					Button("Other…") { model.config.apps.append(WatchedApp(name: "", mode: .busy)) }
 				}
+				.fixedSize()
 			} header: {
-				Text("Keep awake while these work")
+				Text("Keep awake for")
 			} footer: {
-				Text("Use the process name from Activity Monitor; it's case-sensitive, so \"claude\" is the Claude Code CLI, not the Claude app. \"While busy\" counts when it, or anything it started, is using CPU. \"While running\" counts whenever it's open.")
+				Text("\"While working\" keeps your Mac awake only when the app is busy. \"While open\" keeps it awake the whole time the app is open.")
 			}
 
-			Section("Advanced") {
-				Stepper("Check every \(model.config.intervalSeconds) seconds", value: $model.config.intervalSeconds, in: 10...600, step: 5)
-				Stepper("Busy means at least \(model.config.busyCentiseconds)/100 s of CPU per check", value: $model.config.busyCentiseconds, in: 1...1000)
-				Stepper("Sleep after \(model.config.graceChecks) idle checks (\(graceText))", value: $model.config.graceChecks, in: 1...120)
-				Stepper("On battery, allow sleep below \(model.config.batteryFloor)%", value: $model.config.batteryFloor, in: 0...100, step: 5)
+			Section("Sleep") {
+				Picker("Sleep after work finishes", selection: graceMinutes) {
+					ForEach(graceChoices, id: \.self) { Text("\($0) min").tag($0) }
+				}
+				Picker("Notice when an app is working", selection: $model.config.busyCentiseconds) {
+					Text("Only heavy work").tag(150)
+					Text("Normal").tag(30)
+					Text("Even light work").tag(10)
+					if ![10, 30, 150].contains(model.config.busyCentiseconds) {
+						Text("Custom").tag(model.config.busyCentiseconds)
+					}
+				}
+				Stepper("On battery, always sleep below \(model.config.batteryFloor)%", value: $model.config.batteryFloor, in: 0...100, step: 5)
 			}
 
 			Section("General") {
-				Toggle("Launch at login", isOn: Binding(
+				Toggle("Open at login", isOn: Binding(
 					get: { model.launchAtLogin },
 					set: { model.setLaunchAtLogin($0) }
 				))
@@ -62,6 +81,7 @@ struct SettingsView: View {
 					get: { model.autoUpdate },
 					set: { model.setAutoUpdate($0) }
 				))
+				Button("Uninstall Dura-bunny…", role: .destructive) { model.uninstall() }
 			}
 
 			if let error = model.saveError {
@@ -74,8 +94,30 @@ struct SettingsView: View {
 		.onChange(of: model.config) { model.save() }
 	}
 
-	private var graceText: String {
-		let seconds = model.config.graceChecks * model.config.intervalSeconds
-		return seconds < 120 ? "\(seconds) s" : "\(seconds / 60) min"
+	/// The grace period in minutes, stored as a number of checks.
+	private var graceMinutes: Binding<Int> {
+		Binding(
+			get: { max(1, model.config.graceChecks * model.config.intervalSeconds / 60) },
+			set: { model.config.graceChecks = max(1, $0 * 60 / model.config.intervalSeconds) }
+		)
+	}
+
+	private var graceChoices: [Int] {
+		Array(Set([1, 3, 5, 10, 30, graceMinutes.wrappedValue])).sorted()
+	}
+
+	/// Apps open right now that aren't already on the list.
+	private var openApps: [WatchedApp] {
+		let listed = Set(model.config.apps.map(\.name))
+		var seen = Set<String>()
+		return NSWorkspace.shared.runningApplications
+			.filter { $0.activationPolicy == .regular }
+			.compactMap { app -> WatchedApp? in
+				guard let process = app.executableURL?.lastPathComponent, !listed.contains(process),
+					seen.insert(process).inserted
+				else { return nil }
+				return WatchedApp(name: process, mode: .busy, label: app.localizedName)
+			}
+			.sorted { ($0.label ?? $0.name) < ($1.label ?? $1.name) }
 	}
 }

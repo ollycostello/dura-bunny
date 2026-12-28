@@ -4,6 +4,9 @@
 # Names are exact and case-sensitive: "claude" is the Claude Code CLI that
 # every Claude session runs, not the "Claude" desktop app.
 claude busy
+# Antigravity: the desktop app's agent engine, and its command line tool.
+language_server busy
+agy busy
 # caffeinate: Clanker runs hold their own caffeinate, so this keeps the Mac
 # awake for them. It also matches any caffeinate you run by hand.
 caffeinate running

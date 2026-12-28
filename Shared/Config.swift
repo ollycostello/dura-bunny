@@ -29,14 +29,17 @@ enum WatchMode: String, Codable, CaseIterable {
 struct WatchedApp: Codable, Hashable, Identifiable {
 	var name: String
 	var mode: WatchMode
+	/// The app's own name, for apps picked from the list of open ones.
+	var label: String? = nil
 	/// Only for SwiftUI lists; not saved.
 	var id = UUID()
 
-	enum CodingKeys: String, CodingKey { case name, mode }
+	enum CodingKeys: String, CodingKey { case name, mode, label }
 
-	init(name: String, mode: WatchMode) {
+	init(name: String, mode: WatchMode, label: String? = nil) {
 		self.name = name
 		self.mode = mode
+		self.label = label
 	}
 
 	static func == (a: WatchedApp, b: WatchedApp) -> Bool { a.name == b.name && a.mode == b.mode }
@@ -46,9 +49,34 @@ struct WatchedApp: Codable, Hashable, Identifiable {
 	}
 }
 
+extension WatchedApp {
+	/// A friendly name for processes people won't recognise, for the UI.
+	static func friendlyName(_ process: String) -> String? {
+		switch process {
+		case "claude": return "Claude Code"
+		case "language_server": return "Antigravity"
+		case "agy": return "Antigravity (command line)"
+		case "caffeinate": return "Keep-awake requests"
+		default: return nil
+		}
+	}
+
+	/// What the panel says while this app is keeping the Mac awake.
+	var workingLine: String {
+		if name == "caffeinate" { return "An app asked to stay awake" }
+		let label = WatchedApp.friendlyName(name) ?? self.label ?? name
+		return mode == .busy ? "\(label) is working" : "\(label) is open"
+	}
+}
+
 struct Config: Codable, Equatable {
 	var paused = false
-	var apps = [WatchedApp(name: "claude", mode: .busy), WatchedApp(name: "caffeinate", mode: .running)]
+	var apps = [WatchedApp(name: "claude", mode: .busy), WatchedApp(name: "caffeinate", mode: .running)] + Config.antigravity
+	/// Antigravity's agent engine (the desktop app) and its command line tool.
+	static let antigravity = [WatchedApp(name: "language_server", mode: .busy), WatchedApp(name: "agy", mode: .busy)]
+	/// Which set of default apps this file has had, so new ones are added once
+	/// and stay removed if you remove them.
+	var appsVersion = 2
 	/// Seconds between checks.
 	var intervalSeconds = 30
 	/// CPU, in hundredths of a second per check, that makes a busy app count.
@@ -71,6 +99,7 @@ struct Config: Codable, Equatable {
 		let d = Config()
 		paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? d.paused
 		apps = try c.decodeIfPresent([WatchedApp].self, forKey: .apps) ?? d.apps
+		appsVersion = try c.decodeIfPresent(Int.self, forKey: .appsVersion) ?? 1
 		intervalSeconds = try c.decodeIfPresent(Int.self, forKey: .intervalSeconds) ?? d.intervalSeconds
 		busyCentiseconds = try c.decodeIfPresent(Int.self, forKey: .busyCentiseconds) ?? d.busyCentiseconds
 		graceChecks = try c.decodeIfPresent(Int.self, forKey: .graceChecks) ?? d.graceChecks
@@ -92,7 +121,7 @@ struct Config: Codable, Equatable {
 		c.availableUntil = min(max(c.availableUntil, 0), 1439)
 		// Process names only: no paths, nothing odd, at most 50 entries.
 		c.apps = c.apps
-			.map { WatchedApp(name: $0.name.trimmingCharacters(in: .whitespaces), mode: $0.mode) }
+			.map { WatchedApp(name: $0.name.trimmingCharacters(in: .whitespaces), mode: $0.mode, label: $0.label.map { String($0.prefix(64)) }) }
 			.filter { !$0.name.isEmpty && $0.name.count <= 64 && !$0.name.contains("/") }
 		c.apps = Array(c.apps.prefix(50))
 		return c

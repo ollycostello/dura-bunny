@@ -10,6 +10,8 @@
 	<string>Dura-bunny</string>
 	<key>CFBundleExecutable</key>
 	<string>dura-bunny</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -21,6 +23,6 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>dura-bunny by Olly Costello</string>
+	<string>Dura-bunny by Olly Costello</string>
 </dict>
 </plist>

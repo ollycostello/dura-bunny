@@ -72,6 +72,9 @@ struct PanelView: View {
 		case .notInstalled, .failed:
 			Button("Finish Setup") { model.registerHelper() }
 				.frame(maxWidth: .infinity)
+		case .running where model.stuck:
+			Button("Try Again") { model.restartHelper() }
+				.frame(maxWidth: .infinity)
 		case .translocated, .running:
 			EmptyView()
 		}

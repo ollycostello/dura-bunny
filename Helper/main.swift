@@ -10,6 +10,7 @@
 // - When it lets go with the lid shut (no external display), it sends the
 //   Mac to sleep at once.
 //
+// Quit means quit: while the menu bar app is closed, the Mac sleeps as usual.
 // It turns sleep back on whenever it stops.
 import Foundation
 import IOKit
@@ -139,15 +140,20 @@ func workingApps(before: [Int: Proc], now: [Int: Proc], config: Config) -> [Stri
 		for proc in now.values where proc.name == app.name {
 			switch app.mode {
 			case .running:
-				lines.append("\(app.name) is running")
+				lines.append(app.workingLine)
 			case .busy:
 				guard let earlier = before[proc.pid], earlier.name == proc.name else { continue }
 				let used = proc.centiseconds - earlier.centiseconds
-				if used >= config.busyCentiseconds { lines.append("\(app.name) is working") }
+				if used >= config.busyCentiseconds { lines.append(app.workingLine) }
 			}
 		}
 	}
 	return Array(Set(lines)).sorted()
+}
+
+/// Whether the menu bar app is open.
+func appIsOpen() -> Bool {
+	runCommand("/usr/bin/pgrep", ["-x", "dura-bunny"]).status == 0
 }
 
 // MARK: - Settings and the daily wake
@@ -162,8 +168,19 @@ func prepareConfig() {
 		fm.createFile(atPath: Paths.config, contents: try? config.encoded())
 		log("created \(Paths.config)")
 	}
+	addNewDefaultApps()
 	// Admins can edit it, so the app can save settings without a password.
 	try? fm.setAttributes([.posixPermissions: 0o664, .groupOwnerAccountName: "admin"], ofItemAtPath: Paths.config)
+}
+
+/// Adds default apps that appeared after this config file was written.
+func addNewDefaultApps() {
+	guard var config = Config.load(), config.appsVersion < 2 else { return }
+	config.apps += Config.antigravity.filter { new in !config.apps.contains { $0.name == new.name } }
+	config.appsVersion = 2
+	// Written in place, so the file keeps its owner and permissions.
+	try? config.encoded().write(to: URL(fileURLWithPath: Paths.config))
+	log("added Antigravity to the watched apps")
 }
 
 /// Reads the old bash version's settings and apps files, if they're there.
@@ -200,7 +217,7 @@ func importLegacy() -> Config? {
 			let mode: WatchMode = words.count > 1 && words[1] == "running" ? .running : .busy
 			list.append(WatchedApp(name: String(name), mode: mode))
 		}
-		if !list.isEmpty { config.apps = list }
+		if !list.isEmpty { config.apps = list + Config.antigravity }
 	}
 	log("imported settings from the old bash version")
 	return config.sanitized()
@@ -270,6 +287,7 @@ var idleChecks = config.graceChecks
 // distantPast: report within a couple of seconds of starting, not after a full interval.
 var lastCheck = Date.distantPast
 var lastTick = Date()
+var appOpen = appIsOpen()
 
 while true {
 	// Ticking every 2 s keeps setting changes quick; the real checks still
@@ -293,7 +311,10 @@ while true {
 		lastConfigDate = configDate
 		config = Config.load() ?? config
 	}
-	guard woke || configChanged || now.timeIntervalSince(lastCheck) >= Double(config.intervalSeconds) else { continue }
+	let open = appIsOpen()
+	let openChanged = open != appOpen
+	appOpen = open
+	guard woke || configChanged || openChanged || now.timeIntervalSince(lastCheck) >= Double(config.intervalSeconds) else { continue }
 	lastCheck = now
 
 	let current = sampleProcesses()
@@ -317,6 +338,10 @@ while true {
 		want = false
 		reason = "paused"
 	}
+	if !appOpen {
+		want = false
+		reason = "Dura-bunny is closed"
+	}
 
 	if want != holding {
 		setSleepDisabled(want)
@@ -334,7 +359,10 @@ while true {
 		}
 	}
 
-	reconcileWake(config)
+	// No morning wake while the app is closed.
+	var wakeConfig = config
+	wakeConfig.hoursEnabled = config.hoursEnabled && appOpen
+	reconcileWake(wakeConfig)
 	writeStatus(Status(
 		helperVersion: version,
 		checkedAt: now,

@@ -37,6 +37,11 @@ final class AppModel {
 	var updateMessage: String?
 	var checkingForUpdates = false
 	var restartingHelper = false
+	/// The helper is meant to be running but hasn't answered for a minute.
+	var stuck = false
+	@ObservationIgnored private var staleSince: Date?
+	@ObservationIgnored private var lastSeen = Date()
+	@ObservationIgnored private var uninstalling = false
 	var launchAtLogin = SMAppService.mainApp.status == .enabled
 	/// Check GitHub for a new release every 6 hours.
 	var autoUpdate = UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true
@@ -49,7 +54,6 @@ final class AppModel {
 	@ObservationIgnored private var lastUpdateCheck = Date.distantPast
 	@ObservationIgnored private var lastRestart = Date.distantPast
 	@ObservationIgnored private(set) var savedConfig = Config()
-	@ObservationIgnored private let launchedAt = Date()
 
 	private var helper: SMAppService { SMAppService.daemon(plistName: Paths.helperPlist) }
 
@@ -60,7 +64,8 @@ final class AppModel {
 		}
 		refreshHelperState()
 		refresh()
-		if helperState == .notInstalled { registerHelper() }
+		if helperState == .notInstalled { registerHelper(openSettings: false) }
+		DispatchQueue.main.async { [weak self] in self?.welcome() }
 		timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
 			Task { @MainActor in self?.tick() }
 		}
@@ -101,6 +106,7 @@ final class AppModel {
 			savedConfig = loaded
 		}
 		healHelperIfStuck()
+		openAtLoginByDefault()
 		if autoUpdate, Date().timeIntervalSince(lastUpdateCheck) > 6 * 3600 {
 			checkForUpdates(userInitiated: false)
 		}
@@ -114,21 +120,98 @@ final class AppModel {
 	}
 
 	/// After the app is replaced (a rebuild or an update), macOS can leave the
-	/// helper registered but not running. If it's meant to be running but has
-	/// gone quiet, register it again. At most once every 2 minutes.
+	/// helper registered but not running. If it's been quiet for 20 seconds,
+	/// register it again, at most once every 2 minutes.
 	private func healHelperIfStuck() {
-		guard helperState == .running, freshStatus == nil,
-			Date().timeIntervalSince(launchedAt) > 15,
-			Date().timeIntervalSince(lastRestart) > 120
-		else { return }
+		let now = Date()
+		// A gap between ticks means the Mac slept: give the helper time to report.
+		if now.timeIntervalSince(lastSeen) > 5 { staleSince = nil }
+		lastSeen = now
+		guard helperState == .running, freshStatus == nil, !uninstalling else {
+			staleSince = nil
+			stuck = false
+			return
+		}
+		let since = staleSince ?? now
+		staleSince = since
+		stuck = now.timeIntervalSince(since) > 60
+		if now.timeIntervalSince(since) > 20, now.timeIntervalSince(lastRestart) > 120 {
+			restartHelper()
+		}
+	}
+
+	func restartHelper() {
 		lastRestart = Date()
+		staleSince = nil
+		stuck = false
 		restartingHelper = true
 		Task {
 			try? await helper.unregister()
 			try? await Task.sleep(nanoseconds: 1_000_000_000)
-			registerHelper()
+			registerHelper(openSettings: false)
 			try? await Task.sleep(nanoseconds: 10_000_000_000)
 			restartingHelper = false
+		}
+	}
+
+	// MARK: First run and uninstall
+
+	/// A menu bar app shows no window, so say where it is when something is
+	/// needed from the user.
+	private func welcome() {
+		let alert = NSAlert()
+		switch helperState {
+		case .translocated:
+			alert.messageText = "Move Dura-bunny to Applications"
+			alert.informativeText = "Drag it into Applications in Finder, then open it from there."
+			alert.addButton(withTitle: "Quit")
+		case .needsApproval:
+			alert.messageText = "One step to finish"
+			alert.informativeText = "In the window that opens next, turn on Dura-bunny under Allow in the Background. Then look for the rabbit in your menu bar."
+			alert.addButton(withTitle: "Continue")
+		default:
+			return
+		}
+		NSApp.activate()
+		alert.runModal()
+		if helperState == .translocated { NSApp.terminate(nil) } else { openLoginItems() }
+	}
+
+	/// Turns on Open at Login once, after setup, so it's still there after a
+	/// restart. Turning it off in Settings sticks.
+	private func openAtLoginByDefault() {
+		let key = "didSetOpenAtLogin"
+		guard helperState == .running, !uninstalling,
+			Bundle.main.bundlePath.hasPrefix("/Applications/"),
+			!UserDefaults.standard.bool(forKey: key)
+		else { return }
+		UserDefaults.standard.set(true, forKey: key)
+		setLaunchAtLogin(true)
+	}
+
+	func uninstall() {
+		let alert = NSAlert()
+		alert.messageText = "Uninstall Dura-bunny?"
+		alert.informativeText = "Your Mac will sleep as usual again, and Dura-bunny will move to the Trash."
+		alert.addButton(withTitle: "Uninstall")
+		alert.addButton(withTitle: "Cancel")
+		guard alert.runModal() == .alertFirstButtonReturn else { return }
+		uninstalling = true
+		let hours = config.hoursEnabled
+		// Give the helper a moment to cancel the morning wake before removing it.
+		config.hoursEnabled = false
+		save()
+		Task {
+			try? await Task.sleep(nanoseconds: 5_000_000_000)
+			try? await SMAppService.mainApp.unregister()
+			try? await helper.unregister()
+			config.hoursEnabled = hours
+			save()
+			UserDefaults.standard.removeObject(forKey: "didSetOpenAtLogin")
+			if Bundle.main.bundlePath.hasPrefix("/Applications/") {
+				try? FileManager.default.trashItem(at: Bundle.main.bundleURL, resultingItemURL: nil)
+			}
+			NSApp.terminate(nil)
 		}
 	}
 
@@ -141,7 +224,7 @@ final class AppModel {
 		return "Saving…"
 	}
 
-	var isBusy: Bool { pendingText != nil || restartingHelper || (helperState == .running && freshStatus == nil) }
+	var isBusy: Bool { pendingText != nil || restartingHelper || (helperState == .running && freshStatus == nil && !stuck) }
 
 	var headline: String {
 		switch helperState {
@@ -152,12 +235,13 @@ final class AppModel {
 		case .running: break
 		}
 		if restartingHelper { return "Reconnecting…" }
+		if stuck { return "Dura-bunny couldn't start" }
 		guard let s = freshStatus else { return "Starting…" }
 		if let pending = pendingText { return pending }
 		if s.paused { return "Paused" }
-		if let first = s.working.first { return "Awake: \(first)" }
+		if let first = s.working.first { return first }
 		if s.holdingAwake && s.inAvailableHours && !s.onBattery { return "Responsive until \(Config.format(minute: config.availableUntil))" }
-		if s.holdingAwake { return "Awake: finishing up" }
+		if s.holdingAwake { return "Finishing up" }
 		if config.hoursEnabled {
 			if s.inAvailableHours && s.onBattery { return "Resting: on battery" }
 			return "Resting until \(Config.format(minute: config.availableFrom))"
@@ -174,6 +258,7 @@ final class AppModel {
 		case .running: break
 		}
 		if restartingHelper { return "Getting things running again" }
+		if stuck { return "Restart your Mac, then open Dura-bunny again." }
 		guard let s = freshStatus else { return "Getting ready" }
 		if pendingText != nil { return "Confirming change" }
 		if s.paused { return "Sleeps as usual until you resume" }
@@ -181,7 +266,7 @@ final class AppModel {
 		if !s.working.isEmpty {
 			return inResponsiveHours
 				? "Responsive until \(Config.format(minute: config.availableUntil))"
-				: "Sleeps 3 min after it finishes"
+				: "Sleeps \(graceText) after it finishes"
 		}
 		if s.holdingAwake && inResponsiveHours { return "Your phone can reach your agents" }
 		if s.holdingAwake { return "Sleeps in a few minutes" }
@@ -192,15 +277,18 @@ final class AppModel {
 		return "Stays awake only while your agents work"
 	}
 
+	var graceText: String { "\(max(1, config.graceChecks * config.intervalSeconds / 60)) min" }
+
 	var iconState: IconState {
-		guard helperState == .running, let s = freshStatus else { return restartingHelper ? .resting : .attention }
+		guard helperState == .running else { return .attention }
+		guard let s = freshStatus else { return stuck ? .attention : .resting }
 		if s.paused { return .paused }
 		return s.holdingAwake ? .awake : .resting
 	}
 
 	// MARK: Helper
 
-	func registerHelper() {
+	func registerHelper(openSettings: Bool = true) {
 		refreshHelperState()
 		guard helperState != .translocated else { return }
 		do {
@@ -209,9 +297,10 @@ final class AppModel {
 			// SMAppService answers "Operation not permitted" (code 1) when the
 			// helper is registered but waiting for approval in Login Items.
 			if error.domain == "SMAppServiceErrorDomain" && error.code == 1 {
-				if helper.status == .requiresApproval { openLoginItems() }
+				if openSettings && helper.status == .requiresApproval { openLoginItems() }
 			} else {
-				helperState = .failed(error.localizedDescription)
+				NSLog("Dura-bunny setup failed: \(error)")
+				helperState = .failed("Restart your Mac, then try again.")
 				return
 			}
 		}
@@ -237,7 +326,7 @@ final class AppModel {
 			saveError = nil
 		} catch {
 			saveError = helperState == .running
-				? "Couldn't save settings: \(error.localizedDescription)"
+				? "Couldn't save your settings. Your Mac account needs to be an administrator."
 				: "Settings will save once setup is finished."
 		}
 	}
@@ -260,7 +349,7 @@ final class AppModel {
 		do {
 			if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
 		} catch {
-			saveError = "Couldn't change Launch at Login: \(error.localizedDescription)"
+			saveError = "Couldn't change Open at Login. You can change it in System Settings > Login Items."
 		}
 		launchAtLogin = SMAppService.mainApp.status == .enabled
 	}
@@ -284,22 +373,22 @@ final class AppModel {
 				case 404:
 					// No releases yet, or the repo is private (GitHub hides those).
 					availableUpdate = nil
-					updateMessage = userInitiated ? "No releases published yet" : nil
+					updateMessage = userInitiated ? "Up to date" : nil
 					return
 				case 403, 429:
-					if userInitiated { updateMessage = "GitHub is limiting update checks. Try again later." }
+					if userInitiated { updateMessage = "Couldn't check for updates. Try again later." }
 					return
 				default:
-					if userInitiated { updateMessage = "Couldn't check for updates (GitHub returned \(code))" }
+					if userInitiated { updateMessage = "Couldn't check for updates. Try again later." }
 					return
 				}
 				guard let release = try? JSONDecoder().decode(GitHubRelease.self, from: data) else {
-					if userInitiated { updateMessage = "Couldn't read GitHub's reply" }
+					if userInitiated { updateMessage = "Couldn't check for updates. Try again later." }
 					return
 				}
 				let latest = release.tag_name.hasPrefix("v") ? String(release.tag_name.dropFirst()) : release.tag_name
 				if AppModel.isNewer(latest, than: appVersion),
-					let asset = release.assets.first(where: { $0.name == "dura-bunny.zip" }) {
+					let asset = release.assets.first(where: { $0.name == "Dura-bunny.zip" }) {
 					availableUpdate = UpdateInfo(version: latest, downloadURL: asset.browser_download_url)
 					updateMessage = nil
 				} else {
@@ -307,7 +396,7 @@ final class AppModel {
 					updateMessage = userInitiated ? "Up to date" : nil
 				}
 			} catch {
-				if userInitiated { updateMessage = "Couldn't reach GitHub. Check your connection." }
+				if userInitiated { updateMessage = "Couldn't check for updates. Check your internet connection." }
 			}
 		}
 	}
@@ -328,26 +417,27 @@ final class AppModel {
 				let (downloaded, _) = try await URLSession.shared.download(from: update.downloadURL)
 				let work = FileManager.default.temporaryDirectory.appendingPathComponent("dura-bunny-update-\(UUID().uuidString)")
 				try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-				let zip = work.appendingPathComponent("dura-bunny.zip")
+				let zip = work.appendingPathComponent("Dura-bunny.zip")
 				try FileManager.default.moveItem(at: downloaded, to: zip)
 				guard runCommand("/usr/bin/ditto", ["-x", "-k", zip.path, work.path]).status == 0 else {
 					throw UpdateError("couldn't unzip the download")
 				}
-				let newApp = work.appendingPathComponent("dura-bunny.app")
+				let newApp = work.appendingPathComponent("Dura-bunny.app")
 				guard runCommand("/usr/bin/codesign", ["--verify", "--strict", newApp.path]).status == 0 else {
 					throw UpdateError("the download's signature didn't check out")
 				}
 				guard let mine = AppModel.teamID(of: current), AppModel.teamID(of: newApp.path) == mine else {
 					throw UpdateError("the download is signed by a different developer")
 				}
-				let script = "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; rm -rf \"$1\" && mv \"$2\" \"$1\" && open \"$1\""
+				let script = "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; mv \"$1\" \"$3\" && { mv \"$2\" \"$1\" || mv \"$3\" \"$1\"; }; open \"$1\""
 				let swap = Process()
 				swap.executableURL = URL(fileURLWithPath: "/bin/sh")
-				swap.arguments = ["-c", script, "sh", current, newApp.path]
+				swap.arguments = ["-c", script, "sh", current, newApp.path, work.appendingPathComponent("old.app").path]
 				try swap.run()
 				NSApp.terminate(nil)
 			} catch {
-				updateMessage = "Update failed: \(error.localizedDescription)"
+				NSLog("Dura-bunny update failed: \(error)")
+				updateMessage = "Update didn't work. Try again later."
 			}
 		}
 	}

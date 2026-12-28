@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds build/dura-bunny.app (Apple silicon and Intel), signs it with your
-# Apple Development certificate, and zips it as build/dura-bunny.zip.
+# Builds build/Dura-bunny.app (Apple silicon and Intel), signs it with your
+# Apple Development certificate, and zips it as build/Dura-bunny.zip.
 # See docs/signing.md for the certificate setup. Set IDENTITY to choose a
 # certificate; otherwise the first valid "Apple Development" one is used.
 # Output also goes to build.log.
@@ -11,7 +11,7 @@ trap 'echo "FAILED at line $LINENO: $BASH_COMMAND"' ERR
 
 VERSION=$(tr -d '[:space:]' <VERSION)
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
-APP=build/dura-bunny.app
+APP=build/Dura-bunny.app
 
 IDENTITY=${IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/ { print $2; exit }' || true)}
 if [ -z "$IDENTITY" ]; then
@@ -22,7 +22,7 @@ fi
 echo "dura-bunny $VERSION (build $BUILD), signing with: $IDENTITY"
 
 # Quit a running copy built here, so the new one is what gets opened.
-pkill -f "$PWD/$APP/Contents/MacOS/dura-bunny" 2>/dev/null || true
+pkill -if "$PWD/$APP/Contents/MacOS/dura-bunny" 2>/dev/null || true
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Library/LaunchDaemons" build/obj
 
@@ -43,11 +43,19 @@ cp Resources/com.ollycostello.dura-bunny.helper.plist "$APP/Contents/Library/Lau
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" Resources/Info.plist >"$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
 
+# The app icon, in the sizes macOS wants.
+mkdir -p "$APP/Contents/Resources" build/obj/AppIcon.iconset
+for size in 16 32 128 256 512; do
+	sips -z $size $size Resources/AppIcon.png --out "build/obj/AppIcon.iconset/icon_${size}x${size}.png" >/dev/null
+	sips -z $((size * 2)) $((size * 2)) Resources/AppIcon.png --out "build/obj/AppIcon.iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns build/obj/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+
 # Sign the helper first, then the app around it. No --deep.
 codesign --force --sign "$IDENTITY" --identifier com.ollycostello.dura-bunny.helper "$APP/Contents/MacOS/dura-bunny-helper"
 codesign --force --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
-ditto -c -k --keepParent "$APP" build/dura-bunny.zip
+ditto -c -k --keepParent "$APP" build/Dura-bunny.zip
 rm -rf build/obj
-echo "Built build/dura-bunny.zip"
+echo "Built build/Dura-bunny.zip"
